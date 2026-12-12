@@ -120,3 +120,35 @@
 
   .spreadsheet-bar button { font-size: 12px; }
 }
+
+.spreadsheet-cell-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  padding: 5px 10px;
+  color: var(--sheet-text);
+  background: var(--sheet-surface);
+  border: 0;
+  border-bottom: 1px solid var(--sheet-border);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.spreadsheet-cell-bar:disabled { cursor: default; }
+.spreadsheet-cell-bar:focus-visible { outline-offset: -3px; }
+.spreadsheet-address { min-width: 3ch; }
+.spreadsheet-cell-source {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-left: 10px;
+  border-left: 1px solid var(--sheet-border);
+}
+.spreadsheet-cell-action { text-decoration: underline; }
+@media (pointer: coarse) {
+  .spreadsheet-cell-bar { min-height: 44px; }
+  .spreadsheet-grid .jss_worksheet > tbody > tr > td { height: 40px; }
+  .spreadsheet-grid .jss_worksheet .editor > input { font-size: 16px; }
+}

@@ -1,5 +1,15 @@
 # Spreadsheet
 
+## Make a quick total
+
+1. Open **Office → Spreadsheet**. Select A1 and choose **Edit cell** above the grid. Enter `20` and press Enter. Put `4` in B1.
+2. Edit C1 and enter `=SUM(A1:B1)`. The grid shows **24**. Select C1 to see the formula in the bar. Use Escape to cancel an edit. The existing double-click and double-tap controls still work.
+3. Type `Orchard` into the filename field and choose **Save**. In Files, select **Orchard.codisheet** and choose **Open**. Guests should save and register before leaving the tab to keep the workbook.
+
+The bar uses the grid editor and its regular keyboard controls. It follows the active worksheet. Select a single cell to edit. Ranges and protected long cells disable the shortcut. **Workbook tools** contains an editable measurement example and formula help.
+
+## File formats
+
 Jspreadsheet CE supplies the grid; SheetJS CE converts XLSX inside an
 app-owned worker. Files and account storage are provided by the host. Native
 `.codisheet` files keep sheet names, cell values and formula text. XLSX opens as
@@ -273,3 +283,19 @@ UTF-16 code units; it does not claim the calculated display is the raw value.
 tracking as the grid, and refuses to overwrite a protected long cell or an
 active cell edit. Use the normal Save control to save the workbook. These
 commands do not provide a remote agent connection.
+
+## Workbook checks in WebOS
+
+Local Chromium 141 tests passed on Intel UHD 620 at 390 and 1366 CSS pixels and SwiftShader at 390, 820 and 1366. The smaller sizes used touch emulation. Both renderers supported entry, formula recalculation, guest save, registration, reopening from Files and export. No dedicated GPU was required.
+
+A disposable account retained the guest workbook. A signed-in command changed A1 to 40, and the same grid showed 44 in C1. The test refused commands during an edit and after the revision changed. A fresh sign-in verified the native formula, CSV values and XLSX formula from Files. A second workbook checked protected long cells and switching sheets. Desktop runs also tested range selection and keyboard activation. These checks used loopback SQLite and a development viewer. They do not cover production storage, physical keyboards on phones, other browsers or an external Excel client.
+
+To repeat, install Playwright and Chromium in a local Python environment. Use a WebOS development viewer containing the built Spreadsheet and Files packages, and a Python interpreter able to run the WebOS backend. Run from this repository with `WEBOS` pointing to the parent checkout, `VIEWER` pointing to the viewer and `QA` pointing to a private output directory outside the checkout and web roots. Add `--python` to select a separate backend interpreter or wrapper.
+
+```sh
+npm run test:reference
+python3 tests/workbook_browser.py --server "$WEBOS/scripts/run_development.py" --viewer "$VIEWER" --output "$QA" --renderer software --widths 390 820 1366
+python3 tests/workbook_browser.py --server "$WEBOS/scripts/run_development.py" --viewer "$VIEWER" --output "$QA" --renderer gpu --widths 390 1366
+```
+
+The script starts and stops a private development server on loopback, blocks external browser requests and removes its temporary account state. It writes a report and masked screenshots. The optional `--overlay` directory must contain the matching viewer registry and both browser packages.
