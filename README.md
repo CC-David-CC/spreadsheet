@@ -8,6 +8,20 @@
 
 The bar uses the grid editor and its regular keyboard controls. It follows the active worksheet. Select a single cell to edit. Ranges and protected long cells disable the shortcut. **Workbook tools** contains an editable measurement example and formula help.
 
+## Confirm a signed-in save
+
+**Saved on this device** means the browser has a local copy. Wait for
+**Synced to your account** before opening it on another device. The footer
+follows the latest workbook save, CSV export or XLSX export until your next
+edit or action. An exported copy has its own sync status.
+
+If you see **Account sync pending**, keep this browser available and check your
+connection. A sync error can affect another file. Check Files for conflicts.
+A changed copy or an unavailable status cannot confirm this save. The separate
+workbook warning stays visible while you review edits or export a copy.
+
+Guest saves stay in this tab. Download a copy in Files before leaving.
+
 ## File formats
 
 Jspreadsheet CE supplies the grid; SheetJS CE converts XLSX inside an
@@ -299,3 +313,15 @@ python3 tests/workbook_browser.py --server "$WEBOS/scripts/run_development.py" -
 ```
 
 The script starts and stops a private development server on loopback, blocks external browser requests and removes its temporary account state. It writes a report and masked screenshots. The optional `--overlay` directory must contain the matching viewer registry and both browser packages.
+
+## WebOS desktop checks on December 13, 2026
+
+The test entered a formula, saved a workbook and reopened it from Files.
+An isolated upload delay kept the new name pending until the server replied.
+Files then showed the confirmed revision. A later upload or conflicting copy
+still needs its own confirmation.
+
+These workflows passed in Chromium 141 with Intel UHD 620 graphics and with
+SwiftShader software rendering. Tests used 1366 px desktop and emulated
+390 px touch layouts on both renderers, plus an 820 px software layout.
+Physical phone testing and broader compatibility remain open.
