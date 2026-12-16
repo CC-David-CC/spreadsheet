@@ -64,6 +64,27 @@ function isoSerial(raw,date1904){
  return (time-epoch)/86400000+(!date1904&&time>=Date.UTC(1900,2,1)?1:0);
 }
 
+// Only validation failures created here may be reported as definite rejections.
+// Error text can include workbook details, so never return it to a command.
+const validationCodes=new WeakMap();
+const corrections=Object.freeze({
+ invalid_date:'Cell unchanged. Use a real date in YYYY-MM-DD format.',
+ invalid_currency:'Cell unchanged. Use an amount such as 13.50 without grouping.',
+ invalid_percent:'Cell unchanged. Use a percentage such as 15% or 0.15.',
+ invalid_number:'Cell unchanged. Use a number such as 3.50 without grouping.',
+ number_precision:'Cell unchanged. Use up to 15 significant digits within Excel range.'
+});
+function invalidInput(code,message){
+ const error=Error(message);
+ validationCodes.set(error,code);
+ throw error;
+}
+export function inputRejection(error,revision){
+ const code=validationCodes.get(error);
+ if(!code)throw error;
+ return {status:'rejected',code,error:corrections[code],revision};
+}
+
 export function typedInput(value,metadata){
  if(metadata?.type!=='n'||typeof value!=='string'||value.startsWith('='))return value;
  const raw=value.trim();
@@ -74,7 +95,10 @@ export function typedInput(value,metadata){
  const currency=date||percent?null:format.replace(/\[\$([^\]-]*)-[^\]]+\]/g,'$1').match(/[$€£¥]/)?.[0];
  const correction=date?'Use a real calendar date as YYYY-MM-DD or an Excel serial number.':
   percent?'Use 15% or 0.15.':currency?'Use '+currency+'13.50 or 13.50.':'Use a number such as 3.50.';
- const reject=()=>{throw Error(correction+' Use a decimal point without grouping. Prefix text with an apostrophe.');};
+ const reject=()=>invalidInput(
+  date?'invalid_date':percent?'invalid_percent':currency?'invalid_currency':'invalid_number',
+  correction+' Use a decimal point without grouping. Prefix text with an apostrophe.'
+ );
  if(date&&/^\d{4}-/.test(raw)){
   const serial=isoSerial(raw,metadata.date1904);
   if(serial===null)reject();
@@ -95,7 +119,7 @@ export function typedInput(value,metadata){
  const number=numeric(amount+scale);
  if(number!==null){
   const significant=amount.split(/[eE]/)[0].replace(/^[+-]/,'').replace('.','').replace(/^0+|0+$/g,'');
-  if(significant.length>15||number===0&&significant.length)throw Error('Use up to 15 significant digits in Excel range, or prefix text with an apostrophe.');
+  if(significant.length>15||number===0&&significant.length)invalidInput('number_precision','Use up to 15 significant digits in Excel range, or prefix text with an apostrophe.');
   return number;
  }
  // Ordinary labels remain text. Reject date-like and currency-like entries

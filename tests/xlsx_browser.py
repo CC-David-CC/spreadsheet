@@ -290,10 +290,29 @@ def exercise(browser, desktop, storage, width, source=None):
     assert evaluate('test.read(1,1).value')=='0.15'
     assert value(7)=='$4.05'
     activate(page.get_by_text(first_sheet,exact=True).first)
-    assert 'refused' in command(0,2,'1,000.23')
-    assert 'refused' in command(0,date_col,'2026-02-29')
-    assert 'refused' in command(1,1,'15%%')
+    for sheet,col,text,code in [
+        (0,2,'1,000.23','invalid_currency'),(1,1,'15%%','invalid_percent'),
+        (0,3,'1,50','invalid_number'),(0,2,'1234567890123456','number_precision'),
+        (0,date_col,'2026-02-29','invalid_date')
+    ]:
+        prior=evaluate('([s,c])=>test.read(s,c)',[sheet,col])
+        result=command(sheet,col,text)
+        assert set(result)=={'status','revision','code','error'},result
+        assert result['status']=='rejected' and result['code']==code,result
+        assert result['revision']==prior['revision'] and result['error'].startswith('Cell unchanged.')
+        assert evaluate('([s,c])=>test.read(s,c)',[sheet,col])==prior
     assert value(2)=='$13.50' and value(date_col)=='2024-02-29'
+    corrected=command(0,date_col,'2026-02-28')
+    assert corrected['revision']>prior['revision'] and value(date_col)=='2026-02-28'
+    # A failure inside the grid remains an exception, even with a matching code.
+    assert evaluate('''()=>{
+      const sheet=document.querySelector('.spreadsheet-grid').spreadsheet.worksheets[0]
+      const original=sheet.setValueFromCoords
+      let calls=0
+      sheet.setValueFromCoords=()=>{calls++;throw Object.assign(Error('grid error'),{code:'invalid_date'})}
+      try{return test.set([0,2,'$13.50']).refused==='grid error'&&calls===1}
+      finally{sheet.setValueFromCoords=original}
+    }''')
     assert command(0,2,'=3+2')['dirty'] and value(2)=='$5.00'
     assert command(0,2,"'$13.50")['dirty']
     assert value(2)=="'$13.50" and value(4)=='#ERROR!'

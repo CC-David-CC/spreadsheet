@@ -5,7 +5,7 @@ import 'jspreadsheet-ce/dist/jspreadsheet.css';
 import 'jsuites/dist/jsuites.css';
 import './spreadsheet.css';
 import {address as cellAddress,formulaDisplay,readCell} from './cell-display.mjs';
-import {gridMetadata,formatted,typedInput} from './xlsx-cells.mjs';
+import {gridMetadata,formatted,typedInput,inputRejection} from './xlsx-cells.mjs';
 import {freshExportPath} from './csv-destination.mjs';
 import {safeTrailingDeletion,safeRowLocalMove} from './structure-safety.mjs';
 import {changedWorkbook,matchesWorkbook,workbookContext,writeBound} from './workbook-binding.mjs';
@@ -168,11 +168,11 @@ export function mount(host){
  function clearInputWarning(){inputWarning.hidden=true;}
  inputWarning.append(inputMessage,textButton('Keep previous value',clearInputWarning));
  function checkedInput(sheet,x,y,value){
-  try{return typedInput(value,metadata.get(sheet.records[Number(y)]?.[Number(x)]?.element));}
-  catch(error){throw Error(sheet.options.worksheetName+'!'+cellAddress(Number(x),Number(y))+'. '+error.message);}
+  return typedInput(value,metadata.get(sheet.records[Number(y)]?.[Number(x)]?.element));
  }
- function rejectInput(error){
-  inputMessage.textContent='Edit rejected. '+error.message+' ';
+ function rejectInput(sheet,x,y,error){
+  const address=sheet.options.worksheetName+'!'+cellAddress(Number(x),Number(y));
+  inputMessage.textContent='Edit rejected. '+address+'. '+error.message+' ';
   inputWarning.hidden=false;
   tell(inputMessage.textContent);
  }
@@ -183,7 +183,7 @@ export function mount(host){
    clearInputWarning();
    return next;
   }catch(error){
-   rejectInput(error);
+   rejectInput(sheet,x,y,error);
    return sheet.options.data[y]?.[x]??'';
   }
  }
@@ -194,7 +194,7 @@ export function mount(host){
    if(isLongCell(sheet,col,row)){tell(longHelp);return false;}
    const entry=data[r][c];
    try{checkedInput(sheet,col,row,entry?.value??entry);}
-   catch(error){rejectInput(error);return false;}
+   catch(error){rejectInput(sheet,col,row,error);return false;}
   }
   clearInputWarning();
  }
@@ -422,7 +422,14 @@ export function mount(host){
    return {sheet:args.sheet,sheetName:sheet.options.worksheetName||'Sheet'+(args.sheet+1),row:args.row,column:args.column,
     ...readCell(sheet.options.data,args.row,args.column,fullPrecision,liveSheets(),metadata.get(sheet.getCell(args.column,args.row))),revision:commandRevision};
   });host.onDispose(read);
-  const set=host.commands.register({id:'set-cell',description:'Set a cell value or formula using an inspected workbook revision.',parameters:{type:'object',required:['sheet','row','column','value','revision'],properties:{sheet:{type:'integer',minimum:0},row:{type:'integer',minimum:0},column:{type:'integer',minimum:0},value:{type:'string',maxLength:4096},revision:{type:'integer',minimum:0}},additionalProperties:false}},args=>{ready();argsFor(args,['sheet','row','column','value','revision']);if(state.attention||recoveryTarget)throw Error('Check the saved spreadsheet in Files before editing.');if(!Number.isSafeInteger(args.revision)||args.revision!==commandRevision)throw Error('The workbook changed. Inspect it again.');if(typeof args.value!=='string'||args.value.length>4096||/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(args.value))throw Error('Use valid text of at most 4096 characters.');const sheet=cell(args);if(isLongCell(sheet,args.column,args.row))throw Error('This long cell cannot be replaced through a command.');sheet.setValueFromCoords(args.column,args.row,checkedInput(sheet,args.column,args.row,args.value));return {sheet:args.sheet,row:args.row,column:args.column,revision:commandRevision,dirty:state.dirty};});host.onDispose(set);
+  const set=host.commands.register({id:'set-cell',description:'Set a cell value or formula using an inspected workbook revision.',parameters:{type:'object',required:['sheet','row','column','value','revision'],properties:{sheet:{type:'integer',minimum:0},row:{type:'integer',minimum:0},column:{type:'integer',minimum:0},value:{type:'string',maxLength:4096},revision:{type:'integer',minimum:0}},additionalProperties:false}},args=>{ready();argsFor(args,['sheet','row','column','value','revision']);if(state.attention||recoveryTarget)throw Error('Check the saved spreadsheet in Files before editing.');if(!Number.isSafeInteger(args.revision)||args.revision!==commandRevision)throw Error('The workbook changed. Inspect it again.');if(typeof args.value!=='string'||args.value.length>4096||/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(args.value))throw Error('Use valid text of at most 4096 characters.');const sheet=cell(args);if(isLongCell(sheet,args.column,args.row))throw Error('This long cell cannot be replaced through a command.');
+   let value;
+   try{value=checkedInput(sheet,args.column,args.row,args.value);}
+   catch(error){return inputRejection(error,commandRevision);}
+   // Once the grid is called, an exception cannot establish that nothing changed.
+   sheet.setValueFromCoords(args.column,args.row,value);
+   return {sheet:args.sheet,row:args.row,column:args.column,revision:commandRevision,dirty:state.dirty};
+  });host.onDispose(set);
  }
  if(draft&&draft.owner===owner&&draft.path===state.path&&draft.session===session){
   build(draft.sheets);

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {formatted,typedInput} from '../../xlsx-cells.mjs';
+import {formatted,typedInput,inputRejection} from '../../xlsx-cells.mjs';
 
 const price={type:'n',format:'"$"#,##0.00'};
 const rate={type:'n',format:'0.00%'};
@@ -48,4 +48,22 @@ test('text and formulas bypass normalization, including literal percent and date
  for(const metadata of [null,undefined,{type:'s',format:'0%'},{type:'b'}]){
   for(const input of ['001','3.50','$13.50','15%','2026-12-16'])assert.equal(typedInput(input,metadata),input);
  }
+});
+
+test('only recognized input failures return fixed public corrections',()=>{
+ for(const [metadata,raw,code,error] of [
+  [date,'2026-02-29','invalid_date','Cell unchanged. Use a real date in YYYY-MM-DD format.'],
+  [rate,'15%%','invalid_percent','Cell unchanged. Use a percentage such as 15% or 0.15.'],
+  [price,'$1,50','invalid_currency','Cell unchanged. Use an amount such as 13.50 without grouping.'],
+  [{type:'n'},'1,50','invalid_number','Cell unchanged. Use a number such as 3.50 without grouping.'],
+  [price,'1234567890123456','number_precision','Cell unchanged. Use up to 15 significant digits within Excel range.']
+ ]){
+  assert.throws(()=>typedInput(raw,metadata),cause=>{
+   cause.message='Private sheet details';
+   assert.deepEqual(inputRejection(cause,38),{status:'rejected',code,error,revision:38});
+   return true;
+  });
+ }
+ const fake=Object.assign(Error('Use a real calendar date as YYYY-MM-DD or an Excel serial number.'),{code:'invalid_date'});
+ assert.throws(()=>inputRejection(fake,38),error=>error===fake);
 });
