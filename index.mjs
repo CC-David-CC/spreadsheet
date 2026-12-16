@@ -5,7 +5,8 @@ import 'jspreadsheet-ce/dist/jspreadsheet.css';
 import 'jsuites/dist/jsuites.css';
 import './spreadsheet.css';
 import {address as cellAddress,formulaDisplay,readCell} from './cell-display.mjs';
-import {freshCsvPath} from './csv-destination.mjs';
+import {gridMetadata,formatted,typedInput} from './xlsx-cells.mjs';
+import {freshExportPath} from './csv-destination.mjs';
 import {safeTrailingDeletion,safeRowLocalMove} from './structure-safety.mjs';
 import {changedWorkbook,matchesWorkbook,workbookContext,writeBound} from './workbook-binding.mjs';
 // Remounting an existing window can restore its own unsaved cells only.
@@ -27,7 +28,7 @@ function workbookPath(context, value, current, extension='.codisheet') {
   'Use a .codisheet or '+extension+' filename for this export.');
 }
 
-function validate(sheets){if(!Array.isArray(sheets)||!sheets.length||sheets.length>32)throw Error('A workbook must have 1–32 sheets.');let count=0;const names=new Set();for(const sheet of sheets){if(!sheet||typeof sheet.name!=='string'||!sheet.name||sheet.name.length>31||/[\[\]:*?/\\]/.test(sheet.name)||names.has(sheet.name.toLowerCase())||!Array.isArray(sheet.data))throw Error('Invalid sheet name or data.');names.add(sheet.name.toLowerCase());const rows=Math.max(20,sheet.data.length);if(rows>MAX_CELLS)throw Error('Spreadsheet exceeds limits or contains unsupported cell data.');let cols=10;for(const row of sheet.data){if(!Array.isArray(row)||row.length>MAX_CELLS||row.some(v=>!['string','number','boolean'].includes(typeof v)||typeof v==='number'&&!Number.isFinite(v)))throw Error('Spreadsheet exceeds limits or contains unsupported cell data.');cols=Math.max(cols,row.length);}count+=rows*cols;if(count>MAX_CELLS)throw Error('Spreadsheet exceeds limits or contains unsupported cell data.');}return sheets;}
+function validate(sheets){if(!Array.isArray(sheets)||!sheets.length||sheets.length>32)throw Error('A workbook must have 1–32 sheets.');let count=0;const names=new Set();for(const sheet of sheets){if(!sheet||typeof sheet.name!=='string'||!sheet.name||sheet.name.length>31||/[\[\]:*?/\\]/.test(sheet.name)||names.has(sheet.name.toLowerCase())||!Array.isArray(sheet.data))throw Error('Invalid sheet name or data.');if(sheet.xlsx&&(!Array.isArray(sheet.xlsx.cells)||sheet.xlsx.cells.length>MAX_CELLS))throw Error('Invalid Excel cell metadata.');names.add(sheet.name.toLowerCase());const rows=Math.max(20,sheet.data.length);if(rows>MAX_CELLS)throw Error('Spreadsheet exceeds limits or contains unsupported cell data.');let cols=10;for(const row of sheet.data){if(!Array.isArray(row)||row.length>MAX_CELLS||row.some(v=>!['string','number','boolean'].includes(typeof v)||typeof v==='number'&&!Number.isFinite(v)))throw Error('Spreadsheet exceeds limits or contains unsupported cell data.');cols=Math.max(cols,row.length);}count+=rows*cols;if(count>MAX_CELLS)throw Error('Spreadsheet exceeds limits or contains unsupported cell data.');}return sheets;}
 export function mount(host){
  const {w}=host,{make,textButton,appInput}=host.ui,{mirrorFileContext,signedInSubject}=host.storage,launch=w.launchContext,owner=launch?.owner||signedInSubject();if(owner)w.ownerSub=owner;
  const state=w.spreadsheet??={path:launch?.path&&/\.codisheet$/i.test(launch.path)?launch.path:'/Untitled.codisheet',version:null,dirty:false,edits:0,loaded:!launch};
@@ -50,7 +51,7 @@ export function mount(host){
   importSource=format?source:null;importFormat=format;
   copyNotice.hidden=!format;
   copyNotice.textContent=!format?'':format==='xlsx'?
-   'Imported XLSX copy. Formatting, charts and advanced features may be lost.':
+   'Imported XLSX copy. Export may lose styling and charts. Enter an explicit .xlsx filename to replace a file after confirmation.':
    'Imported '+format.toUpperCase()+' copy. Values are text. Enter a .csv filename to replace an existing file after confirmation.';
  }
  fileWarning.hidden=true;fileWarning.setAttribute('role','status');let disposed=false,busy=false,choosing=false,retrying=false,worker=null,unsubscribe=()=>{},workerSeq=0,checkSeq=0,mirrorContext=null,loadingGrid=false,formulaTimer=null,recoveryTarget=null;const pending=new Map();
@@ -71,19 +72,79 @@ export function mount(host){
  // its save or export is unfinished, without changing its lasting edit state.
  function pendingOperation(){const wasDirty=state.dirty,revision=state.edits;let committed=false;state.dirty=true;return {committed(){committed=true;},finish(){if(!committed&&state.edits===revision)state.dirty=wasDirty;}};}
  async function confirmDiscard(message,context){const revision=state.edits,accepted=await host.ui.confirm(message,{title:'Unsaved changes',confirmLabel:'Discard changes',cancelLabel:'Keep editing',danger:true,signal:host.signal});if(!accepted||!valid()||context&&!context.valid())return false;if(state.edits!==revision){tell('The spreadsheet changed while the confirmation was open. Nothing was discarded.');return false;}return true;}
- async function confirmReplacement(c,p,kind,cancelMessage,conflictMessage){let old;try{old=await c.files.stat(p);}catch(e){if(e.message==='File not found.')return {version:null};throw e;}if(old.status==='conflict')throw Error(conflictMessage);if(!await host.ui.confirm('Replace the existing '+kind+' '+p+'?',{title:'Replace file?',confirmLabel:'Replace',cancelLabel:'Keep existing',danger:true,signal:host.signal})){tell(cancelMessage);return null;}if(!valid()||!c.valid())return null;let current;try{current=await c.files.stat(p);}catch(e){if(e.message==='File not found.')throw Error('The file was removed while the confirmation was open. Check Files and try again.');throw e;}if(current.status==='conflict'||!matchesWorkbook(c,old,current))throw Error('The file changed while the confirmation was open. Check Files and try again.');return {version:old.version,acceptedRevision:old.acceptedRevision};}
+ async function confirmReplacement(c,p,kind,cancelMessage,conflictMessage){let old;try{old=await c.files.stat(p);}catch(e){if(e.message==='File not found.')return {version:null};throw e;}if(old.status==='conflict')throw Error(conflictMessage);if(!await host.ui.confirm('Replace the existing '+kind+' '+p+'?'+(kind==='XLSX file'?' Styling, charts and advanced features may be lost.':''),{title:'Replace file?',confirmLabel:'Replace',cancelLabel:'Keep existing',danger:true,signal:host.signal})){tell(cancelMessage);return null;}if(!valid()||!c.valid())return null;let current;try{current=await c.files.stat(p);}catch(e){if(e.message==='File not found.')throw Error('The file was removed while the confirmation was open. Check Files and try again.');throw e;}if(current.status==='conflict'||!matchesWorkbook(c,old,current))throw Error('The file changed while the confirmation was open. Check Files and try again.');return {version:old.version,acceptedRevision:old.acceptedRevision};}
  const stopWorker=(reason)=>{worker?.terminate();worker=null;for(const {timer,reject} of pending.values()){clearTimeout(timer);reject(Error(reason));}pending.clear();};
  const convert=(operation,fields)=>new Promise((resolve,reject)=>{if(disposed)return reject(Error('Spreadsheet closed.'));if(!worker){worker=new Worker(new URL('./workers/convert.mjs',import.meta.url),{type:'module'});worker.onmessage=event=>{const item=pending.get(event.data.id);if(!item)return;pending.delete(event.data.id);clearTimeout(item.timer);event.data.error?item.reject(Error(event.data.error)):item.resolve(event.data.result);};worker.onerror=()=>stopWorker('Spreadsheet conversion failed.');}const id=++workerSeq,timer=setTimeout(()=>stopWorker('Spreadsheet conversion timed out.'),20000);pending.set(id,{resolve,reject,timer});worker.postMessage({id,operation,...fields});});
- let commandRevision=0,rememberedSelection=null,formulaLabels=new Map();const recalculate=()=>{formulaTimer=null;if(disposed||!grid.spreadsheet)return;const currentLabels=new Map();for(const sheet of grid.spreadsheet.worksheets){let count=0;for(const [r,row] of sheet.options.data.entries()){if(!Array.isArray(row))continue;for(const [c,value] of row.entries()){if(++count>MAX_CELLS)return;if(typeof value!=='string'||!value.startsWith('='))continue;const td=sheet.getCell(c,r);if(!td)continue;if(td.contains(document.activeElement)){if(formulaLabels.has(td))currentLabels.set(td,formulaLabels.get(td));continue;}const {exact,display}=formulaDisplay(sheet.options.data,r,c,fullPrecision);td.textContent=display;const formulaLabel=value.length>4096?'Long formula (full value retained in workbook)':value;td.title=formulaLabel;const label=formulaLabel+' = '+display+(display!==exact?' (full precision '+exact+')':'');td.setAttribute('aria-label',label);currentLabels.set(td,{title:formulaLabel,label});}}}for(const [td,old] of formulaLabels)if(!currentLabels.has(td)){if(td.getAttribute('title')===old.title)td.removeAttribute('title');if(td.getAttribute('aria-label')===old.label)td.removeAttribute('aria-label');}formulaLabels=currentLabels;refreshCellBar();};
+ const metadata=gridMetadata();
+ const liveSheets=()=>grid.spreadsheet.worksheets.map(sheet=>({
+  name:sheet.options.worksheetName,data:sheet.options.data,
+  isText:(r,c)=>metadata.get(sheet.getCell(c,r))?.type==='s'
+ }));
+ let commandRevision=0,rememberedSelection=null,formulaLabels=new Map();
+ const calculationWarning=make('p','spreadsheet-file-warning');
+ calculationWarning.hidden=true;
+ const recalculate=()=>{
+  formulaTimer=null;
+  if(disposed||!grid.spreadsheet)return;
+  const currentLabels=new Map(),sheets=liveSheets();
+  let firstError;
+  for(const sheet of grid.spreadsheet.worksheets){
+   let count=0;
+   for(const [r,row] of sheet.options.data.entries()){
+    if(!Array.isArray(row))continue;
+    for(const [c,value] of row.entries()){
+     if(++count>MAX_CELLS)return;
+     const formula=typeof value==='string'&&value.startsWith('=');
+     if(!formula&&!metadata.has(sheet))continue;
+     const td=sheet.getCell(c,r),info=metadata.get(td);
+     if(!td||(!formula&&!info?.format))continue;
+     if(td.contains(document.activeElement)){
+      if(formulaLabels.has(td))currentLabels.set(td,formulaLabels.get(td));
+      continue;
+     }
+     if(!formula){
+      if(!isLongCell(sheet,c,r))td.textContent=formatted(value,info,String(value??''));
+      continue;
+     }
+     const {exact,display,error}=formulaDisplay(sheet.options.data,r,c,fullPrecision,sheets,info);
+     if(error&&!firstError)firstError=sheet.options.worksheetName+'!'+cellAddress(c,r);
+     td.textContent=display;
+     const formulaLabel=value.length>4096?'Long formula (full value retained in workbook)':value;
+     td.title=formulaLabel;
+     const label=formulaLabel+' = '+display+(display!==exact?' (full precision '+exact+')':'');
+     td.setAttribute('aria-label',label);
+     currentLabels.set(td,{title:formulaLabel,label});
+    }
+   }
+  }
+  calculationWarning.hidden=!firstError;
+  calculationWarning.textContent=firstError?'Unsupported or invalid formula at '+firstError+'. Correct it before exporting XLSX, or save a .codisheet copy.':'';
+  for(const [td,old] of formulaLabels)if(!currentLabels.has(td)){
+   if(td.getAttribute('title')===old.title)td.removeAttribute('title');
+   if(td.getAttribute('aria-label')===old.label)td.removeAttribute('aria-label');
+  }
+  formulaLabels=currentLabels;
+  refreshCellBar();
+ };
  const schedule=()=>{if(formulaTimer===null)formulaTimer=setTimeout(recalculate,0);};
  const structureWarning=document.createElement('details');
  structureWarning.className='spreadsheet-structure-warning';
  structureWarning.hidden=true;
  structureWarning.append(make('summary','','Formula limits on row and column changes'),
-  make('p','','Sorting and dragging are unavailable while this workbook contains formulas. Row up/down works only for row-local formulas. Deletion is allowed beyond all formula cells and understood references.'));
+  make('p','','Sorting and dragging are unavailable while this workbook contains formulas. Row up/down works only for row-local formulas. Deletion is allowed beyond all formula cells and understood references. Insertion is disabled for cross-sheet or absolute references.'));
  const guardedSheets=new WeakSet(),structuralHistory=new Set(['insertRow','insertColumn','deleteRow','deleteColumn','moveRow','moveColumn','orderBy']);
  function pendingFormula(){const active=document.activeElement;return !!(active&&grid.contains(active)&&active.matches?.('input,textarea,[contenteditable="true"]')&&(active.value??active.textContent??'').startsWith('='));}
  function hasFormula(){return pendingFormula()||!!grid.spreadsheet?.worksheets?.some(sheet=>sheet.options.data.some(row=>Array.isArray(row)&&row.some(value=>typeof value==='string'&&value.startsWith('='))));}
+ // The grid rewrites only references on the sheet being edited. It can
+ // silently leave another sheet pointing at an unrelated cell or blank.
+ function allowInsertion(){
+  if(loadingGrid)return;
+  const unsafe=grid.spreadsheet?.worksheets.some(sheet=>sheet.options.data.some(row=>
+   row?.some(v=>typeof v==='string'&&v.startsWith('=')&&/[!$]/.test(v))));
+  if(!unsafe)return;
+  tell('Cannot insert rows or columns while formulas use cross-sheet or absolute references.');
+  return false;
+ }
  function denyStructure(){if(!hasFormula())return false;tell('This move, sort or structural undo could change formula references; it was not performed.');return true;}
  function denyDelete(sheet,indices,axis){if(!hasFormula())return false;const active=document.activeElement,editing=active&&grid.contains(active)&&active.matches?.('input,textarea,[contenteditable="true"]')?(active.value??active.textContent??''):'';if(!editing.startsWith('=')&&safeTrailingDeletion(grid.spreadsheet?.worksheets,indices,axis))return false;tell('Cannot delete there: a formula or reference may change.');return true;}
  function syncStructureGuards(){const blocked=hasFormula();structureWarning.hidden=!blocked;for(const sheet of grid.spreadsheet?.worksheets||[]){if(!guardedSheets.has(sheet)){guardedSheets.add(sheet);const rowDrag=sheet.options.rowDrag;sheet.__codiOriginalRowDrag=rowDrag;for(const method of ['moveRow','moveColumn','orderBy']){const original=sheet[method];if(typeof original==='function')sheet[method]=function(...args){if(hasFormula()&&!(method==='moveRow'&&!pendingFormula()&&safeRowLocalMove(grid.spreadsheet?.worksheets,this,args[0],args[1]))&&denyStructure())return false;return original.apply(this,args);};}for(const method of ['undo','redo']){const original=sheet[method];if(typeof original==='function')sheet[method]=function(...args){const index=this.historyIndex+(method==='redo'?1:0),entry=this.history?.[index];if(entry&&structuralHistory.has(entry.action)&&denyStructure())return false;return original.apply(this,args);};}}sheet.options.rowDrag=blocked?false:sheet.__codiOriginalRowDrag;}}
@@ -100,7 +161,49 @@ export function mount(host){
  function interceptClipboardKeys(event){if(((event.ctrlKey||event.metaKey)&&['c','x','v'].includes(event.key.toLowerCase()))||['Delete','Backspace'].includes(event.key))interceptClipboard(event);}
  document.addEventListener('keydown',interceptClipboardKeys,true);document.addEventListener('copy',interceptClipboard,true);document.addEventListener('cut',interceptClipboard,true);document.addEventListener('paste',interceptClipboard,true);
  grid.addEventListener('dblclick',event=>{const cell=event.target instanceof Element?event.target.closest('td[data-x][data-y]'):null,sheet=activeSheet();if(cell&&isLongCell(sheet,Number(cell.dataset.x),Number(cell.dataset.y))){event.preventDefault();event.stopImmediatePropagation();tell(longHelp);}},true);
- function rejectLongPaste(sheet,data,x,y){for(let r=0;r<data.length;r++)for(let c=0;c<(data[r]?.length||0);c++)if(isLongCell(sheet,Number(x)+c,Number(y)+r)){tell(longHelp);return false;}}
+ const inputWarning=make('div','spreadsheet-file-warning');
+ const inputMessage=make('span');
+ inputWarning.hidden=true;
+ inputWarning.setAttribute('role','alert');
+ function clearInputWarning(){inputWarning.hidden=true;}
+ inputWarning.append(inputMessage,textButton('Keep previous value',clearInputWarning));
+ function checkedInput(sheet,x,y,value){
+  try{return typedInput(value,metadata.get(sheet.records[Number(y)]?.[Number(x)]?.element));}
+  catch(error){throw Error(sheet.options.worksheetName+'!'+cellAddress(Number(x),Number(y))+'. '+error.message);}
+ }
+ function rejectInput(error){
+  inputMessage.textContent='Edit rejected. '+error.message+' ';
+  inputWarning.hidden=false;
+  tell(inputMessage.textContent);
+ }
+ function beforeChange(sheet,cell,x,y,value){
+  if(loadingGrid||!metadata.get(cell))return;
+  try{
+   const next=checkedInput(sheet,x,y,value);
+   clearInputWarning();
+   return next;
+  }catch(error){
+   rejectInput(error);
+   return sheet.options.data[y]?.[x]??'';
+  }
+ }
+ function checkPaste(sheet,data,x,y){
+  // Check the complete rectangle before the grid commits its first cell.
+  for(let r=0;r<data.length;r++)for(let c=0;c<(data[r]?.length||0);c++){
+   const col=Number(x)+c,row=Number(y)+r;
+   if(isLongCell(sheet,col,row)){tell(longHelp);return false;}
+   const entry=data[r][c];
+   try{checkedInput(sheet,col,row,entry?.value??entry);}
+   catch(error){rejectInput(error);return false;}
+  }
+  clearInputWarning();
+ }
+ function readyToWrite(){
+  commitActiveCell();
+  if(inputWarning.hidden)return true;
+  tell(inputMessage.textContent);
+  return false;
+ }
  // Use the grid's own editor so keyboard, touch, Undo and formula checks stay in sync.
  const address=make('strong','spreadsheet-address');
  const source=make('span','spreadsheet-cell-source');
@@ -175,9 +278,9 @@ export function mount(host){
  // input immediately so closing or leaving the page cannot silently discard
  // text that is still being typed into an active cell.
  grid.addEventListener('input',event=>{if(event.target instanceof Element&&event.target.matches('input,textarea,[contenteditable="true"]'))changed();});
- function build(sheets){validate(sheets);commandRevision++;rememberedSelection=null;loadingGrid=true;lifecycle.changed();if(grid.spreadsheet)jspreadsheet.destroy(grid,jspreadsheet.spreadsheet.length===1);grid.replaceChildren();jspreadsheet(grid,{allowExport:false,oncreateeditor:focusCellEditor,tabs:true,toolbar:false,parseFormulas:false,contextMenu:(sheet,x,y,event,items)=>{if(selectionHasLong(sheet)){tell(longHelp);return false;}return items;},worksheets:sheets.map(s=>({worksheetName:s.name,data:s.data,minDimensions:[10,20],tableOverflow:true,tableWidth:'100%',tableHeight:'100%',allowExport:false})),onselection:(sheet,x,row,endX,endRow)=>{rememberedSelection={sheet,row,column:x,range:Number(x)!==Number(endX)||Number(row)!==Number(endRow)};refreshCellBar();},onchange:(sheet,cell,x,y)=>{previewCell(sheet,cell,x,y);changed();},oneditionend:(sheet,cell,x,y)=>{previewCell(sheet,cell,x,y,true);schedule();},onbeforepaste:rejectLongPaste,oninsertrow:structureChanged,oninsertcolumn:structureChanged,ondeleterow:structureChanged,ondeletecolumn:structureChanged,onmoverow:structureChanged,onmovecolumn:structureChanged,onsort:structureChanged,onbeforedeleterow:(sheet,rows)=>!denyDelete(sheet,rows,'row'),onbeforedeletecolumn:(sheet,columns)=>!denyDelete(sheet,columns,'column'),onundo:structureChanged,onredo:structureChanged,onrenameworksheet:changed,oncreateworksheet:changed,ondeleteworksheet:changed,onload:()=>{loadingGrid=false;lifecycle.changed();if(disposed&&grid.spreadsheet)jspreadsheet.destroy(grid,jspreadsheet.spreadsheet.length===1);else {previewAll();syncStructureGuards();schedule();}}});}
+ function build(sheets){validate(sheets);clearInputWarning();commandRevision++;rememberedSelection=null;loadingGrid=true;lifecycle.changed();if(grid.spreadsheet)jspreadsheet.destroy(grid,jspreadsheet.spreadsheet.length===1);grid.replaceChildren();jspreadsheet(grid,{allowExport:false,oncreateeditor:focusCellEditor,tabs:true,toolbar:false,parseFormulas:false,contextMenu:(sheet,x,y,event,items)=>{if(selectionHasLong(sheet)){tell(longHelp);return false;}return items;},worksheets:sheets.map(s=>({worksheetName:s.name,data:s.data,minDimensions:[10,20],tableOverflow:true,tableWidth:'100%',tableHeight:'100%',allowExport:false})),onselection:(sheet,x,row,endX,endRow)=>{rememberedSelection={sheet,row,column:x,range:Number(x)!==Number(endX)||Number(row)!==Number(endRow)};refreshCellBar();},onchange:(sheet,cell,x,y)=>{previewCell(sheet,cell,x,y);changed();},oneditionend:(sheet,cell,x,y)=>{previewCell(sheet,cell,x,y,true);schedule();},onbeforechange:beforeChange,onbeforepaste:checkPaste,onbeforeinsertrow:allowInsertion,onbeforeinsertcolumn:allowInsertion,oninsertrow:structureChanged,oninsertcolumn:structureChanged,ondeleterow:structureChanged,ondeletecolumn:structureChanged,onmoverow:structureChanged,onmovecolumn:structureChanged,onsort:structureChanged,onbeforedeleterow:(sheet,rows)=>!denyDelete(sheet,rows,'row'),onbeforedeletecolumn:(sheet,columns)=>!denyDelete(sheet,columns,'column'),onundo:structureChanged,onredo:structureChanged,onrenameworksheet:changed,oncreateworksheet:changed,ondeleteworksheet:changed,onload:()=>{loadingGrid=false;lifecycle.changed();if(disposed&&grid.spreadsheet)jspreadsheet.destroy(grid,jspreadsheet.spreadsheet.length===1);else {grid.spreadsheet.worksheets.forEach((sheet,i)=>metadata.attach(sheet,sheets[i]?.xlsx));previewAll();syncStructureGuards();schedule();}}});}
  function commitActiveCell(){const active=document.activeElement;if(active&&grid.contains(active)&&typeof active.blur==='function')active.blur();}
- function snapshot(){const workbook=grid.spreadsheet;if(!workbook)throw Error('Spreadsheet is still loading.');return validate(workbook.worksheets.map((sheet,i)=>({name:sheet.options.worksheetName||'Sheet'+(i+1),data:sheet.options.data.map(row=>Array.isArray(row)?row.map(v=>v??''):[])})));}
+ function snapshot(){const workbook=grid.spreadsheet;if(!workbook)throw Error('Spreadsheet is still loading.');return validate(workbook.worksheets.map((sheet,i)=>({...metadata.snapshot(sheet),name:sheet.options.worksheetName||'Sheet'+(i+1),data:sheet.options.data.map(row=>Array.isArray(row)?row.map(v=>v??''):[])})));}
  async function load(source=launch?.path||state.path,expectedRevision,expectedEntry){if(busy||!valid())return;busy=true;lifecycle.changed();const before=state.edits;let readFailed=false;try{let c;try{c=await mirrorFileContext();}catch(e){readFailed=true;throw e;}const p=c.path(source);let file;try{file=await c.files.read(p);}catch(e){readFailed=e.message!=='File not found.';throw e;}if(!valid()||!c.valid())return;if((expectedRevision&&file.sha256!==expectedRevision)||(expectedEntry&&file.acceptedRevision!==expectedEntry)){readFailed=true;throw Error('The selected spreadsheet changed. Choose it again from Files.');}if(file.status==='conflict'&&!/\.codisheet$/i.test(p)){readFailed=true;throw Error('Resolve this file conflict in Files before importing.');}let sheets,target,version,imported=false;if(/\.codisheet$/i.test(p)){let value;
       try {
         value = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(file.data));
@@ -190,7 +293,7 @@ export function mount(host){
    w.launchContext=imported?null:workbookContext(c,target,owner,file);
    path.value=target;state.loaded=true;state.dirty=!!imported;state.attention=!imported&&file.status==='conflict';fileWarning.textContent=state.attention?'This spreadsheet has conflicting copies. Resolve them in Files.':'';fileWarning.hidden=!state.attention;w.title=target.split('/').pop()+' — Spreadsheet';tell(['csv','tsv'].includes(imported)?"Imported a "+imported.toUpperCase()+" copy as text. Leading = is prefixed with an apostrophe; the original is unchanged.":imported==='xlsx'?'Imported a copy. Excel formatting, charts and advanced features may not be preserved; the original is unchanged.':file.status==='conflict'?'This file has conflicting copies. Resolve them in Files.':'Ready.');}catch(e){if(valid()&&!state.loaded&&!grid.spreadsheet){build([{name:'Sheet1',data:[['']]}]);state.path=readFailed&&source==='/Untitled.codisheet'?'/Untitled-recovery.codisheet':'/Untitled.codisheet';state.version=null;state.acceptedRevision=null;state.loaded=true;state.dirty=false;state.attention=false;if(readFailed){recoveryTarget={source,expectedRevision,expectedEntry};retry.hidden=false;}else w.launchContext=null;path.value=state.path;w.title='Untitled — Spreadsheet';tell(readFailed?'Could not open the saved spreadsheet. A blank copy is ready; retry the saved file when storage is available.':'Could not open spreadsheet: '+e.message.replace(/\.$/,'')+'. A new blank spreadsheet is ready.');}else tell('Could not open spreadsheet: '+e.message);}finally{busy=false;lifecycle.changed();if(mirrorContext)void checkFile(mirrorContext,true);}}
  async function save(){
-  if(busy||retrying||!valid()||!state.loaded)return;commitActiveCell();busy=true;lifecycle.changed();const guard=pendingOperation(),change=state.edits,target=path.value,current=state.path;let savedContext=null;
+  if(busy||retrying||!valid()||!state.loaded||!readyToWrite())return;busy=true;lifecycle.changed();const guard=pendingOperation(),change=state.edits,target=path.value,current=state.path;let savedContext=null;
   tell('Saving spreadsheet…');
   try{const content=JSON.stringify({format:FORMAT,sheets:snapshot()}),c=await mirrorFileContext();if(!valid()||!c.valid())return;const p=workbookPath(c,target,current);
    if(p===unboundPath)throw Error(changedWorkbook);
@@ -219,16 +322,30 @@ export function mount(host){
  }
 
  async function exportXlsx(){
-  if(busy||retrying||!valid()||!state.loaded)return;commitActiveCell();busy=true;lifecycle.changed();const guard=pendingOperation(),target=path.value,current=state.path,change=state.edits;
+  if(busy||retrying||!valid()||!state.loaded||!readyToWrite())return;busy=true;lifecycle.changed();const guard=pendingOperation(),target=path.value,current=state.path,change=state.edits;
   try{const sheets=snapshot();tell('Creating XLSX…');const output=await convert('export',{sheets});if(!valid())return;
-   const c=await mirrorFileContext(),p=workbookPath(c,target,current,'.xlsx');
-   const replacement=await confirmReplacement(c,p,'XLSX file','XLSX export cancelled.','Resolve the XLSX conflict in Files.');if(!replacement)return;
+   const c=await mirrorFileContext(),preferred=workbookPath(c,target,current,'.xlsx');
+   if(!valid()||!c.valid())return;
+   let p=preferred,replacement={version:null};
+   if(/\.xlsx$/i.test(target.trim())){
+    replacement=await confirmReplacement(c,p,'XLSX file','XLSX export cancelled.','Resolve the XLSX conflict in Files.');
+    if(!replacement)return;
+   }else{
+    p=await freshExportPath(c,preferred,importSource,valid);
+    if(!p)return;
+   }
+   if(replacement.version===null&&(importFormat==='xlsx'||sheets.some(sheet=>sheet.xlsx))){
+    const proceed=await host.ui.confirm('Export a copy to '+p+'? Styling, charts and advanced features may be lost. The original will stay unchanged.',
+     {title:'Export Excel copy?',confirmLabel:'Export copy',cancelLabel:'Cancel',signal:host.signal});
+    if(!proceed){tell('XLSX export cancelled.');return;}
+   }
+   if(state.edits!==change||path.value!==target){tell('The workbook or filename changed. Review it and export again.');return;}
    if(!valid()||!c.valid())return;const result=await writeBound(c,p,new Uint8Array(output),replacement,host.signal);if(valid()&&c.valid())tell(result.status==='conflict'?'XLSX saved locally with a conflict. '+(state.edits!==change?'Newer edits are not included. ':'')+'Resolve the copies in Files: '+p:state.edits===change?(c.storage==='temporary'?'XLSX saved in this tab: ':'XLSX saved on this device: ')+p+'. Advanced formatting is not exported.':'XLSX contains earlier values; newer edits are not included: '+p);
    followSave(c,p,result,change);
   }catch(e){if(valid())tell('Could not export XLSX: '+e.message);}finally{guard.finish();busy=false;lifecycle.changed();if(mirrorContext)void checkFile(mirrorContext,true);}
  }
 
- async function exportCSV(){if(busy||retrying||!valid()||!state.loaded)return;commitActiveCell();busy=true;lifecycle.changed();const guard=pendingOperation(),target=path.value,current=state.path,change=state.edits;try{const sheets=snapshot(),index=grid.spreadsheet.getWorksheetActive(),sheet=sheets[index];if(!sheet)throw Error('Select a worksheet first.');tell('Preparing CSV…');const output=await convert('export-csv',{data:sheet.data,protect:csvProtect.checked}),csv=output.csv,protectedCells=output.protectedCells,unprotectedCells=output.unprotectedCells;if(!valid())return;const c=await mirrorFileContext();
+ async function exportCSV(){if(busy||retrying||!valid()||!state.loaded||!readyToWrite())return;busy=true;lifecycle.changed();const guard=pendingOperation(),target=path.value,current=state.path,change=state.edits;try{const sheets=snapshot(),index=grid.spreadsheet.getWorksheetActive(),sheet=sheets[index];if(!sheet)throw Error('Select a worksheet first.');tell('Preparing CSV…');const output=await convert('export-csv',{sheets,index,protect:csvProtect.checked}),csv=output.csv,protectedCells=output.protectedCells,unprotectedCells=output.unprotectedCells;if(!valid())return;const c=await mirrorFileContext();
    if(!valid()||!c.valid())return;
    const preferred=workbookPath(c,target,current,'.csv');
    let p=preferred,binding={version:null};
@@ -237,7 +354,7 @@ export function mount(host){
     if(!replacement)return;
     binding=replacement;
    }else{
-    p=await freshCsvPath(c,preferred,importSource,valid);
+    p=await freshExportPath(c,preferred,importSource,valid);
     if(!p)return;
    }
    if(!valid()||!c.valid())return;const result=await writeBound(c,p,csv,binding,host.signal);if(valid()&&c.valid())tell(result.status==='conflict'?'CSV saved locally with a conflict. '+(state.edits!==change?'Newer edits are not included. ':'')+'Resolve the copies in Files: '+p:state.edits===change?(c.storage==='temporary'?'CSV saved in this tab: ':'CSV saved on this device: ')+p+'. It contains values from '+sheet.name+' only.':'CSV contains earlier values from '+sheet.name+'; newer edits are not included: '+p);if(valid()&&c.valid()&&protectedCells)tell(status.textContent+' '+protectedCells+' '+(protectedCells===1?'text cell was':'text cells were')+" prefixed with an apostrophe for spreadsheet safety.");if(valid()&&c.valid()&&unprotectedCells)tell(status.textContent+' '+unprotectedCells+' '+(unprotectedCells===1?'text cell was':'text cells were')+' exported without protection; spreadsheet apps may interpret them as formulas.');
@@ -253,7 +370,7 @@ export function mount(host){
  tools.open=matchMedia('(min-width: 721px)').matches;
  toolActions.append(example,makeRowMove('Move row up',-1),makeRowMove('Move row down',1));
  tools.append(make('summary','','Workbook tools'),toolActions,formulaHelp,csvSafety);
- body.append(bar,tools,structureWarning,longNotice,fileWarning,copyNotice,cellBar,grid,status);
+ body.append(bar,inputWarning,calculationWarning,tools,structureWarning,longNotice,fileWarning,copyNotice,cellBar,grid,status);
  // Jspreadsheet's document listener downloads raw CSV even if another
  // handler prevented the browser default. Consume Save before it gets there.
  function saveShortcut(event){
@@ -303,9 +420,9 @@ export function mount(host){
    if(Object.hasOwn(args,'revision')&&args.revision!==commandRevision)throw Error('The workbook changed. Inspect it again.');
    const sheet=cell(args);
    return {sheet:args.sheet,sheetName:sheet.options.worksheetName||'Sheet'+(args.sheet+1),row:args.row,column:args.column,
-    ...readCell(sheet.options.data,args.row,args.column,fullPrecision),revision:commandRevision};
+    ...readCell(sheet.options.data,args.row,args.column,fullPrecision,liveSheets(),metadata.get(sheet.getCell(args.column,args.row))),revision:commandRevision};
   });host.onDispose(read);
-  const set=host.commands.register({id:'set-cell',description:'Set a cell value or formula using an inspected workbook revision.',parameters:{type:'object',required:['sheet','row','column','value','revision'],properties:{sheet:{type:'integer',minimum:0},row:{type:'integer',minimum:0},column:{type:'integer',minimum:0},value:{type:'string',maxLength:4096},revision:{type:'integer',minimum:0}},additionalProperties:false}},args=>{ready();argsFor(args,['sheet','row','column','value','revision']);if(state.attention||recoveryTarget)throw Error('Check the saved spreadsheet in Files before editing.');if(!Number.isSafeInteger(args.revision)||args.revision!==commandRevision)throw Error('The workbook changed. Inspect it again.');if(typeof args.value!=='string'||args.value.length>4096||/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(args.value))throw Error('Use valid text of at most 4096 characters.');const sheet=cell(args);if(isLongCell(sheet,args.column,args.row))throw Error('This long cell cannot be replaced through a command.');sheet.setValueFromCoords(args.column,args.row,args.value);return {sheet:args.sheet,row:args.row,column:args.column,revision:commandRevision,dirty:state.dirty};});host.onDispose(set);
+  const set=host.commands.register({id:'set-cell',description:'Set a cell value or formula using an inspected workbook revision.',parameters:{type:'object',required:['sheet','row','column','value','revision'],properties:{sheet:{type:'integer',minimum:0},row:{type:'integer',minimum:0},column:{type:'integer',minimum:0},value:{type:'string',maxLength:4096},revision:{type:'integer',minimum:0}},additionalProperties:false}},args=>{ready();argsFor(args,['sheet','row','column','value','revision']);if(state.attention||recoveryTarget)throw Error('Check the saved spreadsheet in Files before editing.');if(!Number.isSafeInteger(args.revision)||args.revision!==commandRevision)throw Error('The workbook changed. Inspect it again.');if(typeof args.value!=='string'||args.value.length>4096||/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(args.value))throw Error('Use valid text of at most 4096 characters.');const sheet=cell(args);if(isLongCell(sheet,args.column,args.row))throw Error('This long cell cannot be replaced through a command.');sheet.setValueFromCoords(args.column,args.row,checkedInput(sheet,args.column,args.row,args.value));return {sheet:args.sheet,row:args.row,column:args.column,revision:commandRevision,dirty:state.dirty};});host.onDispose(set);
  }
  if(draft&&draft.owner===owner&&draft.path===state.path&&draft.session===session){
   build(draft.sheets);

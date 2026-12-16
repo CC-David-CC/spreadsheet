@@ -1,3 +1,4 @@
+import {formatted} from './xlsx-cells.mjs';
 import {calculate} from './formulas.mjs';
 
 export function address(column,row){
@@ -7,18 +8,18 @@ export function address(column,row){
 }
 
 // Resolve from the live worksheet model even before the scheduled repaint.
-export function formulaDisplay(data,row,column,fullPrecision){
- const result=calculate(data,row,column);
+export function formulaDisplay(data,row,column,fullPrecision,sheets,metadata){
+ const result=calculate(data,row,column,sheets);
  const error=result.error??null,exact=error??String(result.value);
- return {error,exact,display:error??(fullPrecision?exact:String(Number(result.value.toPrecision(12))))};
+ return {error,exact,display:error??formatted(result.value,metadata,fullPrecision?exact:String(Number(result.value.toPrecision(12))))};
 }
 
-export function readCell(data,row,column,fullPrecision){
+export function readCell(data,row,column,fullPrecision,sheets,metadata){
  const text=String(data[row]?.[column]??'');
  let value=text.slice(0,4096);
  if(/[\uD800-\uDBFF]$/.test(value))value=value.slice(0,-1);
  const truncated=value.length!==text.length;
- const {display,error}=text.startsWith('=')?formulaDisplay(data,row,column,fullPrecision):
-  {display:truncated?Array.from(text.slice(0,512)).slice(0,256).join('')+'…':text,error:null};
+ const {display,error}=text.startsWith('=')?formulaDisplay(data,row,column,fullPrecision,sheets,metadata):
+  {display:truncated?Array.from(text.slice(0,512)).slice(0,256).join('')+'…':formatted(text,metadata,text),error:null};
  return {address:address(column,row),value,truncated,display,error};
 }
