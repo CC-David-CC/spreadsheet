@@ -40,7 +40,15 @@ number format and cell type metadata. Older releases may discard it.
 XLSX opens as a copy. Date, currency and percentage formats display over
 their raw numeric values. Select a cell to inspect or edit its raw value
 or formula. Dates use the workbook’s original Excel serial date system.
-Enter a percentage as a decimal, for example `0.10` for 10%. Font styles,
+In a percentage cell, type `15%` or `0.15`. In a currency cell, type `13.50`
+or use the matching currency symbol, for example `$13.50`. Dates accept
+`YYYY-MM-DD` or an Excel serial. When an entry is ambiguous, such as
+`03/04/2026` or `1,234`, correct it or choose **Keep previous value**.
+Use a decimal point and omit grouping separators. Prefix intentional text
+with an apostrophe to keep it literal. A rejected paste leaves the whole
+selection unchanged.
+
+Font styles,
 charts, merged cells and other advanced features may be lost.
 
 **Export XLSX** suggests an unused destination such as `Orders-export.xlsx`

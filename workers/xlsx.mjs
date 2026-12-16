@@ -21,7 +21,7 @@ export function importWorkbook(bytes){
     const value=cell?.f?'='+cell.f:cell?.v??'';
     row.push(!cell?.f&&typeof value==='string'&&value.startsWith('=')?"'"+value:value);
     if(cell){
-     const type=cell.f||cell.t==='n'?'n':cell.t==='b'?'b':'s';
+     const type=cell.f||cell.t==='n'||(cell.t==='z'&&cell.z&&cell.z!=='@')?'n':cell.t==='b'?'b':'s';
      const format=numberFormat(cell.z);
      if(type!=='s'||format||numeric(value)!==null)cells.push({row:r,column:c,type,format});
     }

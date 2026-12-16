@@ -63,7 +63,12 @@ const appInput=(s,v)=>{const x=make('input');x.value=v;x.setAttribute('aria-labe
 const owner='guest',session={public:{sub:owner,kind:'anonymous'}},commands={}
 const {files,mirror}=createTemporaryFiles(()=>true)
 let view,controller
-window.test={files,history:[],accepted:false,read:(sheet,column,row=1)=>commands['read-cell']({sheet,column,row}),
+window.test={files,history:[],accepted:false,
+ set:([sheet,column,value])=>{
+  try{return commands['set-cell']({sheet,column,row:1,value,revision:commands.inspect({}).revision})}
+  catch(error){return {refused:error.message}}
+ },
+ read:(sheet,column,row=1)=>commands['read-cell']({sheet,column,row}),
  bytes:async name=>btoa(String.fromCharCode(...(await files.read(name)).data)),
  open:async(name,fixture)=>{
   if(view){view.dispose();controller.abort();view.element.remove()}
@@ -243,6 +248,84 @@ def exercise(browser, desktop, storage, width, source=None):
     moved,_=inspect_xml(data('Move-export.xlsx'))
     assert moved['B4'][3]=='yyyy-mm-dd' and '$' in moved['G4'][3]
     print('PASS',width,'metadata follows row and column insertions and moves')
+    start('Typed.xlsx',original)
+    first_sheet=evaluate('test.read(0,0).sheetName')
+    date_col=int(supplied)
+    page.context.grant_permissions(['clipboard-read','clipboard-write'])
+    def select(c,s=0):
+        activate(page.locator(f'td[data-x="{c}"][data-y="1"]').nth(s))
+    def manual(c,text,s=0):
+        select(c,s)
+        activate(page.locator('.spreadsheet-cell-bar'))
+        editor=page.get_by_role('textbox',name='Edit '+chr(65+c)+'2')
+        expect(editor).to_be_focused()
+        editor.fill(text)
+        editor.press('Enter')
+    def paste(c,text):
+        select(c)
+        evaluate('text=>navigator.clipboard.writeText(text)',text)
+        page.keyboard.press('Control+v')
+    def command(s,c,v):
+        return evaluate('test.set',[s,c,v])
+    warning=page.get_by_role('alert').filter(has_text='Edit rejected')
+    manual(2,'3.50')
+    assert value(2)=='$3.50' and value(4)=='$7.00'
+    manual(2,'$13.50')
+    assert value(2)=='$13.50' and value(4)=='$27.00'
+    manual(2,'$13,50')
+    expect(warning).to_contain_text('decimal point')
+    assert value(2)=='$13.50'
+    activate(button('Save'))
+    expect(status).to_contain_text('Edit rejected')
+    assert evaluate("test.files.version('Typed.codisheet').then(()=>false,e=>e.status===404)")
+    activate(button('Keep previous value'))
+    manual(date_col,'03/04/2026')
+    expect(warning).to_contain_text('YYYY-MM-DD')
+    assert value(date_col)=='2026-12-16'
+    manual(date_col,'2024-02-29')
+    assert value(date_col)=='2024-02-29'
+    activate(page.get_by_text('Rates',exact=True).first)
+    manual(1,'15%',1)
+    assert value(1,s=1) in ('15%','15.00%')
+    assert evaluate('test.read(1,1).value')=='0.15'
+    assert value(7)=='$4.05'
+    activate(page.get_by_text(first_sheet,exact=True).first)
+    assert 'refused' in command(0,2,'1,000.23')
+    assert 'refused' in command(0,date_col,'2026-02-29')
+    assert 'refused' in command(1,1,'15%%')
+    assert value(2)=='$13.50' and value(date_col)=='2024-02-29'
+    assert command(0,2,'=3+2')['dirty'] and value(2)=='$5.00'
+    assert command(0,2,"'$13.50")['dirty']
+    assert value(2)=="'$13.50" and value(4)=='#ERROR!'
+    assert command(0,2,'$11.00')['dirty'] and value(2)=='$11.00'
+    assert command(1,1,'0%')['dirty'] and value(7)=='$0.00'
+    assert command(1,1,'15%')['dirty']
+    assert command(0,date_col,'2026-12-16')['dirty'] and value(date_col)=='2026-12-16'
+    manual(date_col,'2026-12-18')
+    assert value(date_col)=='2026-12-18'
+    paste(2,'$3.00\t1,50')
+    expect(warning).to_contain_text('D2')
+    assert value(2)=='$11.00' and value(3)=='2'
+    paste(2,'$13.50\t4')
+    expect(page.locator('td[data-x="7"][data-y="1"]').first).to_have_text('$8.10')
+    assert value(4)=='$54.00'
+    activate(button('Save'))
+    expect(status).to_contain_text('Saved in this tab')
+    start('Typed.codisheet')
+    assert value(7)=='$8.10'
+    activate(export)
+    expect(status).to_contain_text('Typed-export.xlsx')
+    recalculated,rates=inspect_xml(data('Typed-export.xlsx'))
+    for key,amount in [('C2','13.5'),('D2','4'),('E2','54'),('H2','8.1')]:
+        assert recalculated[key][:2]==('n',amount),recalculated[key]
+    assert rates['B2'][:2]==('n','0.15')
+    assert recalculated['B2' if supplied else 'A2']==('n','46374',None,'yyyy-mm-dd')
+    start('Typed-export.xlsx')
+    assert value(2)=='$13.50' and value(4)=='$54.00' and value(7)=='$8.10'
+    assert value(1,s=1) in ('15%','15.00%')
+    assert value(date_col)=='2026-12-18'
+    assert data('Typed.xlsx')==original
+    print('PASS',width,'typed edits, invalid input, clipboard and commands, recalculation and XLSX reopening')
     assert not errors,errors
     page.close()
 
