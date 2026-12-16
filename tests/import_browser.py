@@ -21,11 +21,11 @@ const versions={'/x.csv':1,'/x-export.csv':7};
 const files={
  subscribe:()=>()=>{},
  read:async()=>({data:new TextEncoder().encode('id,name,qty,cost\n001,"Café, ""A""",3,4')}),
- stat:async p=>{if(!versions[p])throw Error('File not found.');return {version:versions[p]}},
+ stat:async p=>{if(!versions[p])throw Error('File not found.');return {version:versions[p],acceptedRevision:"entry."+versions[p]}},
  write:async(p,text,v)=>{
   if((versions[p]??null)!==v)throw Error('Version mismatch');
   test.writes.push({p,text,v});versions[p]=(v??0)+1;
-  return {version:versions[p]};
+  return {version:versions[p],acceptedRevision:"entry."+versions[p]};
  }
 };
 const context={path:x=>x,storage:'temporary',valid:()=>test.owner==='guest',files};

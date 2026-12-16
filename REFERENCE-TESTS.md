@@ -28,3 +28,14 @@ page. It exercises the real converter worker and editor with touch input at
 formula display, CSV roundtrip, filename collisions and replacement races.
 Use the separate `tests/workbook_browser.py` harness for a disposable Desktop
 with real command registration and storage.
+
+Run the temporary-storage regression with the same bundle and the Storage checkout.
+
+```sh
+python -B tests/revision_browser.py node_modules/.qa "$STORAGE/active-system/storage/browser"
+```
+
+At desktop and phone widths this opens a real in-memory workspace and exercises
+the Save shortcut, cancelled replacement, stale launch, retry, name reuse, move
+back, conflicting write, remount and recovery under a different name. A shortcut
+that downloads data fails the test. The signed-in mirror has its own sync tests.

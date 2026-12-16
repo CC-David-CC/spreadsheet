@@ -8,6 +8,13 @@
 
 The bar uses the grid editor and its regular keyboard controls. It follows the active worksheet. Select a single cell to edit. Ranges and protected long cells disable the shortcut. **Workbook tools** contains an editable measurement example and formula help.
 
+## Keep a guest copy safe
+
+Ctrl+S or Command+S saves the workbook in Files. Use **Export current sheet CSV**
+for CSV. If the original is removed, renamed or replaced, the draft stays open.
+Enter a different filename and choose **Save**, then download the copy from Files
+before leaving the tab. Opening a replacement keeps the older draft separate.
+
 ## Confirm a signed-in save
 
 **Saved on this device** means the browser has a local copy. Wait for
