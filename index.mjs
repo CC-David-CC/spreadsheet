@@ -268,6 +268,26 @@ export function mount(host){
   if(!event.repeat&&!event.isComposing)void save();
  }
  document.addEventListener('keydown',saveShortcut,true);
+ // Window IDs and filenames survive an in-place Open, even A -> B -> A.
+ // Invalidate at the start of the transition, before file I/O or a picker.
+ let commandDocument=null;
+ const invalidateDocument=()=>{
+  const prior=commandDocument;
+  commandDocument=null;
+  prior?.abort();
+ };
+ if(host.commands?.bindDocument){
+  const readyDocument=()=>valid()&&state.loaded&&!busy&&!choosing&&!retrying&&!loadingGrid&&grid.spreadsheet&&!recoveryTarget;
+  const unsubscribeBinding=lifecycle.subscribe(()=>{
+   if(!readyDocument())invalidateDocument();
+  });
+  const unbind=host.commands.bindDocument(()=>{
+   if(!readyDocument())return null;
+   commandDocument??=new AbortController();
+   return commandDocument.signal;
+  });
+  host.onDispose(()=>{unsubscribeBinding();unbind();invalidateDocument();});
+ }
  if(host.commands){
   const ready=()=>{const active=document.activeElement;if(!valid()||busy||choosing||retrying||loadingGrid||!state.loaded||!grid.spreadsheet)throw Error('The spreadsheet is not ready.');if(grid.spreadsheet.worksheets.some(sheet=>sheet.edition)||(active&&grid.contains(active)&&active.matches?.('input,textarea,[contenteditable="true"]')))throw Error('Finish editing the active cell first.');};
   const argsFor=(args,keys)=>{if(!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).some(k=>!keys.includes(k)))throw Error('Invalid command arguments.');};
@@ -329,6 +349,7 @@ export function mount(host){
   }
   unsubscribe=c.files.subscribe(()=>checkFile(c));await checkFile(c);}catch(e){tell(e.message);}});
  return {element:body,lifecycle:{snapshot:lifecycle.snapshot,subscribe:lifecycle.subscribe,quiesce:lifecycle.quiesce},dispose(){if(disposed)return;
+   invalidateDocument();
    document.removeEventListener('keydown',saveShortcut,true);
    if(state.loaded&&state.dirty&&grid.spreadsheet){
     // A remount must never replace unsaved edits with a fresh read of the old path.
