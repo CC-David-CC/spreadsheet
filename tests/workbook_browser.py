@@ -307,6 +307,8 @@ def run(browser, origin, site, out, mode, width):
         assert signed["path"] == "/Orchard.codisheet"
         formula = command("read-cell", dict(loc, column=2))
         assert formula["value"] == "=SUM(A1:B1)"
+        assert formula["address"] == "C1" and formula["display"] == "24"
+        assert formula["error"] is None and formula["revision"] == signed["revision"]
         edit_args = dict(loc, value="40", revision=signed["revision"])
         click(cell(w))
         bar = w.locator(".spreadsheet-cell-bar")

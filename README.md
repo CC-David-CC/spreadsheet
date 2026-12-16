@@ -27,8 +27,8 @@ Guest saves stay in this tab. Download a copy in Files before leaving.
 Jspreadsheet CE supplies the grid; SheetJS CE converts XLSX inside an
 app-owned worker. Files and account storage are provided by the host. Native
 `.codisheet` files keep sheet names, cell values and formula text. XLSX opens as
-an imported copy; formatting, charts and advanced features are not preserved. **Open from My files** also imports UTF-8 comma-separated CSV and tab-separated TSV as a new workbook, leaving the original file unchanged. Imported fields remain text, including leading zeros. Fields beginning with `=` are prefixed with an apostrophe so they do not silently become formulas; remove the apostrophe deliberately if a formula is intended. CSV and TSV import are limited to 8 MiB and a 10,000-cell grid (including the minimum grid size); semicolon-separated files are not supported. Files opens CSV and TSV in Data Explorer by default; use Spreadsheet’s Open button to import one here.
-Export creates a separate XLSX in Files and never downloads to the PC. The destination and workbook values are captured when export starts; later edits are not included, and the status reports that distinction. Existing XLSX files require confirmation and a version check. **Export current sheet CSV** writes the selected worksheet’s calculated values to a separate UTF-8 CSV in My files. CSV does not preserve formulas, formatting or other sheets; unsupported or invalid formulas stop the export. Trailing empty rows and columns are omitted, formula-like text is prefixed with an apostrophe for spreadsheet safety, and output is limited to 8 MiB. Existing CSV files require replacement confirmation.
+an imported copy; formatting, charts and advanced features are not preserved. **Open from My files** also imports UTF-8 comma-separated CSV and tab-separated TSV as a new workbook, leaving the original file unchanged. Imported fields remain text, including leading zeros. Fields beginning with `=` are prefixed with an apostrophe so they do not silently become formulas; remove the apostrophe deliberately if a formula is intended. CSV and TSV import are limited to 8 MiB and a 10,000-cell grid (including the minimum grid size); semicolon-separated files are not supported. Use Open With in Files or Spreadsheet’s Open button to import CSV and TSV files.
+Export creates a separate XLSX in Files and never downloads to the PC. The destination and workbook values are captured when export starts; later edits are not included, and the status reports that distinction. Existing XLSX files require confirmation and a version check. **Export current sheet CSV** writes the selected worksheet’s calculated values to a separate UTF-8 CSV in My files. CSV does not preserve formulas, formatting or other sheets; unsupported or invalid formulas stop the export. Trailing empty rows and columns are omitted, formula-like text is prefixed with an apostrophe for spreadsheet safety, and output is limited to 8 MiB. The default export chooses a free filename. For example, importing `Orders.csv` and exporting the sheet produces `Orders-export.csv` or `Orders-export-2.csv` if the first name is taken. To replace an existing file, enter its full `.csv` filename and confirm replacement. A competing edit cancels replacement.
 
 Under **CSV text safety**, protection is on by default for each window. It
 prefixes potentially formula-like text with an apostrophe; export reports how
@@ -292,7 +292,9 @@ remains in force.
 The signed-in desktop's in-page command registry exposes `inspect`,
 `read-cell`, and `set-cell` for this window. Sheet, row and column indexes are
 zero-based. `read-cell` returns the raw cell text or formula, bounded to 4,096
-UTF-16 code units; it does not claim the calculated display is the raw value.
+UTF-16 code units, as `value`. It reports the worksheet name, A1 address,
+current `display`, formula `error` or null, and workbook revision. Supply the
+inspected revision to reject a read if another edit has since changed the workbook.
 `set-cell` requires the current inspected revision, uses the same edit and dirty
 tracking as the grid, and refuses to overwrite a protected long cell or an
 active cell edit. Use the normal Save control to save the workbook. These
