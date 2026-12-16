@@ -31,11 +31,31 @@ Guest saves stay in this tab. Download a copy in Files before leaving.
 
 ## File formats
 
-Jspreadsheet CE supplies the grid; SheetJS CE converts XLSX inside an
-app-owned worker. Files and account storage are provided by the host. Native
-`.codisheet` files keep sheet names, cell values and formula text. XLSX opens as
-an imported copy; formatting, charts and advanced features are not preserved. **Open from My files** also imports UTF-8 comma-separated CSV and tab-separated TSV as a new workbook, leaving the original file unchanged. Imported fields remain text, including leading zeros. Fields beginning with `=` are prefixed with an apostrophe so they do not silently become formulas; remove the apostrophe deliberately if a formula is intended. CSV and TSV import are limited to 8 MiB and a 10,000-cell grid (including the minimum grid size); semicolon-separated files are not supported. Use Open With in Files or Spreadsheet’s Open button to import CSV and TSV files.
-Export creates a separate XLSX in Files and never downloads to the PC. The destination and workbook values are captured when export starts; later edits are not included, and the status reports that distinction. Existing XLSX files require confirmation and a version check. **Export current sheet CSV** writes the selected worksheet’s calculated values to a separate UTF-8 CSV in My files. CSV does not preserve formulas, formatting or other sheets; unsupported or invalid formulas stop the export. Trailing empty rows and columns are omitted, formula-like text is prefixed with an apostrophe for spreadsheet safety, and output is limited to 8 MiB. The default export chooses a free filename. For example, importing `Orders.csv` and exporting the sheet produces `Orders-export.csv` or `Orders-export-2.csv` if the first name is taken. To replace an existing file, enter its full `.csv` filename and confirm replacement. A competing edit cancels replacement.
+Jspreadsheet CE supplies the grid. SheetJS CE converts XLSX in the app’s
+worker and formats numeric cells for display. Files and account storage
+are provided by the host. Native `.codisheet` files keep sheet names,
+cell values and formula text. Imported Excel sheets also keep optional
+number format and cell type metadata. Older releases may discard it.
+
+XLSX opens as a copy. Date, currency and percentage formats display over
+their raw numeric values. Select a cell to inspect or edit its raw value
+or formula. Dates use the workbook’s original Excel serial date system.
+Enter a percentage as a decimal, for example `0.10` for 10%. Font styles,
+charts, merged cells and other advanced features may be lost.
+
+**Export XLSX** suggests an unused destination such as `Orders-export.xlsx`
+or `Orders-export-2.xlsx`. For imported Excel workbooks, review the proposed
+name and formatting warning before approving. To deliberately replace a
+file, type its full `.xlsx` name and confirm. If the file changes during
+confirmation, export stops. Excel exports go to Files. The worker calculates
+supported formulas from the current workbook snapshot and writes both the
+formula and its numeric result. Unsupported or invalid formulas show
+`#ERROR!` with a warning identifying the first affected cell. Correct the
+formula or save a native workbook to preserve the full draft.
+
+**Open from My files** also imports UTF-8 comma-separated CSV and tab-separated TSV as a new workbook, leaving the original file unchanged. Imported fields remain text, including leading zeros. Fields beginning with `=` are prefixed with an apostrophe so they do not silently become formulas; remove the apostrophe deliberately if a formula is intended. CSV and TSV import are limited to 8 MiB and a 10,000-cell grid (including the minimum grid size); semicolon-separated files are not supported. Use Open With in Files or Spreadsheet’s Open button to import CSV and TSV files.
+
+**Export current sheet CSV** writes the selected worksheet’s calculated values to a separate UTF-8 CSV in My files. CSV does not preserve formulas, formatting or other sheets; unsupported or invalid formulas stop the export. Trailing empty rows and columns are omitted, formula-like text is prefixed with an apostrophe for spreadsheet safety, and output is limited to 8 MiB. The default export chooses a free filename. For example, importing `Orders.csv` and exporting the sheet produces `Orders-export.csv` or `Orders-export-2.csv` if the first name is taken. To replace an existing file, enter its full `.csv` filename and confirm replacement. A competing edit cancels replacement.
 
 Under **CSV text safety**, protection is on by default for each window. It
 prefixes potentially formula-like text with an apostrophe; export reports how
@@ -78,14 +98,20 @@ have not been comprehensively tested.
 XLSX text cells beginning with `=` gain a visible leading apostrophe on import,
 matching CSV's text safety rule. Actual XLSX formula cells remain formulas.
 The apostrophe is part of the stored cell text; remove it deliberately to turn
-that text into a formula. A single `=` is retained when exporting XLSX.
+that text into a formula. A single `=` is an incomplete formula. Prefix it with an apostrophe to enter literal text.
 
 Run `npm ci --prefix apps/spreadsheet --ignore-scripts` before building.
 SheetJS is pinned from its official distribution, not the outdated npm registry.
 
-Basic arithmetic, cell references, PI(), ABS, SQRT, SIN, COS, TAN, SUM, AVERAGE, MIN, MAX and COUNT are calculated with an app-local bounded parser. Trigonometric functions take radians; for degrees use, for example, `=SIN(30*PI()/180)`. Calculations use floating-point numbers and may have rounding error. Invalid domains such as `=SQRT(-1)` report `#ERROR!`. The collapsed Formula help panel lists supported functions and examples. In SUM, AVERAGE, MIN, MAX and COUNT, referenced blank cells and nonnumeric text labels are ignored; decimal numeric text is counted as numeric because the grid stores many entries as text. AVERAGE with no numeric values reports an error; MIN and MAX return zero. This correction may change results produced by older versions for ranges containing blank cells. Other formulas remain in the file
+Formulas can reference other worksheets by name, for example
+`=E2*Rates!B2` or `=SUM('Unit Prices'!$A$1:B4)`. Only worksheets in this
+workbook are available. Inserting rows or columns is disabled while
+cross-sheet or absolute references could be misdirected. Existing numeric
+formats follow cells through permitted insertions and moves.
+
+Basic arithmetic, cell references, PI(), ABS, SQRT, SIN, COS, TAN, SUM, AVERAGE, MIN, MAX and COUNT are calculated with an app-local bounded parser. Trigonometric functions take radians; for degrees use, for example, `=SIN(30*PI()/180)`. Calculations use floating-point numbers and may have rounding error. Invalid domains such as `=SQRT(-1)` report `#ERROR!`. The collapsed Formula help panel lists supported functions and examples. In SUM, AVERAGE, MIN, MAX and COUNT, referenced blank cells and nonnumeric text labels are ignored; decimal numeric input from the grid is counted as numeric. Explicit Excel text cells are ignored in aggregates. AVERAGE with no numeric values reports an error; MIN and MAX return zero. This correction may change results produced by older versions for ranges containing blank cells. Other formulas remain in the file
 but show `#ERROR!`; the vendor's dynamic JavaScript formula evaluator is
-intentionally disabled. Division by zero, non-real results and arithmetic overflow at any intermediate step report `#ERROR!` and block CSV result export. This is a basic spreadsheet, not full Excel parity.
+intentionally disabled. Division by zero, non-real results and arithmetic overflow at any intermediate step report `#ERROR!` and block CSV or XLSX result export.
 
 Powers use conventional mathematical precedence: `=-2^2` is `-4`,
 `=(-2)^2` is `4`, and `=2^-2` is `0.25`. Powers associate right to left.
@@ -165,13 +191,13 @@ cancel, server sync and opening the saved workbook in a fresh browser session.
 Physical touch remains unverified. Results use floating-point arithmetic, so
 some decimals show small rounding differences.
 
-Formula cells display up to 12 significant digits by default, avoiding common
+Imported number formats take precedence for formatted cells. Other formula
+cells display up to 12 significant digits by default, avoiding common
 floating-point display artifacts. **Formula help · display → Show
 full floating-point precision** shows the complete JavaScript numeric result;
 the choice is stored per account in this browser and is not part of a workbook.
-This rounds the display only: calculations and CSV exports use full precision,
-and saved workbooks retain the original formula text. XLSX export follows its
-existing workbook conversion rules. As with any floating-point calculation,
+Calculations, CSV exports and XLSX formula caches use the full precision
+result. Saved workbooks retain the original formula text. As with any floating-point calculation,
 validate engineering-critical results independently.
 
 When a formula cell is changed to a literal, its old formula tooltip and
@@ -334,3 +360,14 @@ These workflows passed in Chromium 141 with Intel UHD 620 graphics and with
 SwiftShader software rendering. Tests used 1366 px desktop and emulated
 390 px touch layouts on both renderers, plus an 820 px software layout.
 Physical phone testing and broader compatibility remain open.
+
+
+## Isolated XLSX checks
+
+Run `node --test tests/reference/*.test.mjs` after installing the locked
+dependencies. With Chromium and Python Playwright installed, pass the built
+desktop directory and the host’s browser storage source directory to
+`python3 tests/xlsx_browser.py`. The test intercepts requests, creates a
+synthetic two-sheet workbook with intentionally stale formula results,
+edits it at desktop and phone widths, verifies the exported OOXML with
+Python’s XML reader and reopens the native and exported copies.
